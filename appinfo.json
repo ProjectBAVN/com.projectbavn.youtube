@@ -1,0 +1,16 @@
+{
+    "id": "com.projectbavn.youtube",
+    "icon": {
+        "normal": "",
+        "pressed": "",
+        "disable": ""
+    },
+    "main": "YouTubeApp",
+    "type": "native",
+    "version": "1.7.8",
+    "defaultWindowType": "fullscreen",
+    "title": "YouTube",
+    "globalEnv": ["qt", "dbus_session"],
+    "supportedWindowType": ["NORMAL"],
+    "lafApiVersion": "2.0"
+}

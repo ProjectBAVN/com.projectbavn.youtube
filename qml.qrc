@@ -1,0 +1,11 @@
+<RCC>
+    <qresource prefix="/qml">
+        <file alias="main.qml">qml/main.qml</file>
+    </qresource>
+    <qresource prefix="/certificates">
+        <file alias="isrg-root-x1.pem">certificates/isrg-root-x1.pem</file>
+        <file alias="isrg-root-x2.pem">certificates/isrg-root-x2.pem</file>
+        <file alias="gtsr1.pem">certificates/gtsr1.pem</file>
+        <file alias="gtsr4.pem">certificates/gtsr4.pem</file>
+    </qresource>
+</RCC>
