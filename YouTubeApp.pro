@@ -6,7 +6,7 @@ TARGET = YouTubeApp
 CONFIG += c++11
 CONFIG -= app_bundle
 
-INCLUDEPATH += $$PWD/../../include
+INCLUDEPATH += $$PWD/include $$PWD/../../include
 
 LIBS += -llaf-core -llaf-window
 
