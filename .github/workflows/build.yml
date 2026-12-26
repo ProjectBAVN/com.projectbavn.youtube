@@ -20,6 +20,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build ARMhf binary
+        env:
+          YT_CLIENT_ID: ${{ secrets.YT_CLIENT_ID }}
+          YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
         run: |
           mkdir -p /build /workspace/projects /workspace/scripts
           ln -sfn /opt/medianav/build/* /build/

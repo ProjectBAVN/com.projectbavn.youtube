@@ -18,7 +18,8 @@ public:
     enum Mode {
         Raw,
         StripId3,
-        DemuxTsVideo
+        DemuxTsVideo,
+        RebaseTs
     };
 
     explicit YouTubeMediaInput(QNetworkAccessManager &network, QObject *parent = nullptr);
@@ -52,4 +53,6 @@ private:
     int m_skipBytes = 0;
     QByteArray m_tsBuf;
     int m_videoPid = -1;
+    bool m_hasBasePts = false;
+    quint64 m_basePts90k = 0;
 };

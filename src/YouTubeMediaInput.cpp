@@ -8,6 +8,35 @@
 
 namespace {
 constexpr qint64 kBufferBytes = 256 * 1024;
+
+quint64 decodeTs33(const uchar *b)
+{
+    return (static_cast<quint64>(b[0] & 0x0e) << 29) |
+           (static_cast<quint64>(b[1]) << 22) |
+           (static_cast<quint64>(b[2] & 0xfe) << 14) |
+           (static_cast<quint64>(b[3]) << 7) |
+           (static_cast<quint64>(b[4] & 0xfe) >> 1);
+}
+
+void encodeTs33(uchar *b, quint64 ts)
+{
+    const uchar prefix = b[0] & 0xf0;
+    b[0] = static_cast<uchar>(prefix | (((ts >> 30) & 0x07) << 1) | 0x01);
+    b[1] = static_cast<uchar>((ts >> 22) & 0xff);
+    b[2] = static_cast<uchar>((((ts >> 15) & 0x7f) << 1) | 0x01);
+    b[3] = static_cast<uchar>((ts >> 7) & 0xff);
+    b[4] = static_cast<uchar>(((ts & 0x7f) << 1) | 0x01);
+}
+
+quint64 rebaseTs33(quint64 ts, quint64 base)
+{
+    qint64 diff = static_cast<qint64>((ts - base) & 0x1FFFFFFFFULL);
+    if (diff > 0x100000000LL)
+        diff -= 0x200000000LL;
+    if (diff < 0)
+        diff = 0;
+    return static_cast<quint64>(diff) & 0x1FFFFFFFFULL;
+}
 }
 
 YouTubeMediaInput::YouTubeMediaInput(QNetworkAccessManager &network, QObject *parent)
@@ -51,6 +80,8 @@ bool YouTubeMediaInput::listen(const QList<QUrl> &segments, const QByteArray &us
     m_mode = mode;
     m_segmentIndex = 0;
     m_segmentRetries = 0;
+    m_hasBasePts = false;
+    m_basePts90k = 0;
     return m_server.listen(QHostAddress::LocalHost);
 }
 
@@ -186,6 +217,71 @@ void YouTubeMediaInput::pump()
             }
             if (off > 0)
                 m_tsBuf.remove(0, off);
+        } else if (m_mode == RebaseTs) {
+            m_tsBuf.append(data);
+            data.clear();
+            int off = 0;
+            const int len = m_tsBuf.size();
+            const uchar *raw = reinterpret_cast<const uchar *>(m_tsBuf.constData());
+            while (len - off >= 188) {
+                if (raw[off] != 0x47) {
+                    const int sync = m_tsBuf.indexOf(char(0x47), off + 1);
+                    if (sync < 0) {
+                        off = len;
+                        break;
+                    }
+                    off = sync;
+                    continue;
+                }
+                uchar pkt[188];
+                memcpy(pkt, raw + off, 188);
+                off += 188;
+
+                const bool pusi = (pkt[1] & 0x40) != 0;
+                const int pid = ((pkt[1] & 0x1f) << 8) | pkt[2];
+                const int afc = (pkt[3] >> 4) & 3;
+                if (pid != 0 && pid != 0x1fff && (afc & 1)) {
+                    int pos = 4;
+                    if (afc & 2)
+                        pos = 5 + pkt[4];
+                    if (pusi && pos + 9 <= 188 && pkt[pos] == 0x00 && pkt[pos + 1] == 0x00 &&
+                        pkt[pos + 2] == 0x01 && pkt[pos + 3] >= 0xc0) {
+                        const uchar ptsFlags = pkt[pos + 7] & 0xc0;
+                        if (!m_hasBasePts) {
+                            if (ptsFlags == 0xc0 && pos + 19 <= 188) {
+                                m_basePts90k = decodeTs33(pkt + pos + 14);
+                                m_hasBasePts = true;
+                            } else if ((ptsFlags & 0x80) && pos + 14 <= 188) {
+                                m_basePts90k = decodeTs33(pkt + pos + 9);
+                                m_hasBasePts = true;
+                            }
+                        }
+                        if (m_hasBasePts) {
+                            if ((ptsFlags & 0x80) && pos + 14 <= 188)
+                                encodeTs33(pkt + pos + 9, rebaseTs33(decodeTs33(pkt + pos + 9), m_basePts90k));
+                            if (ptsFlags == 0xc0 && pos + 19 <= 188)
+                                encodeTs33(pkt + pos + 14, rebaseTs33(decodeTs33(pkt + pos + 14), m_basePts90k));
+                        }
+                    }
+                }
+                if (m_hasBasePts && (afc & 2) && pkt[4] >= 7 && (pkt[5] & 0x10)) {
+                    const quint64 pcr =
+                        (static_cast<quint64>(pkt[6]) << 25) |
+                        (static_cast<quint64>(pkt[7]) << 17) |
+                        (static_cast<quint64>(pkt[8]) << 9) |
+                        (static_cast<quint64>(pkt[9]) << 1) |
+                        (static_cast<quint64>(pkt[10] >> 7) & 1);
+                    const quint64 newPcr = rebaseTs33(pcr, m_basePts90k);
+                    pkt[6] = static_cast<uchar>((newPcr >> 25) & 0xff);
+                    pkt[7] = static_cast<uchar>((newPcr >> 17) & 0xff);
+                    pkt[8] = static_cast<uchar>((newPcr >> 9) & 0xff);
+                    pkt[9] = static_cast<uchar>((newPcr >> 1) & 0xff);
+                    pkt[10] = static_cast<uchar>(((newPcr & 1) << 7) | (pkt[10] & 0x7f));
+                }
+                data.append(reinterpret_cast<const char *>(pkt), 188);
+            }
+            if (off > 0)
+                m_tsBuf.remove(0, off);
         }
         if (!data.isEmpty() && m_socket->write(data) != data.size()) {
             fail(QStringLiteral("Se cerró la conexión con el reproductor"));
@@ -222,6 +318,8 @@ void YouTubeMediaInput::stop()
     m_skipBytes = 0;
     m_tsBuf.clear();
     m_videoPid = -1;
+    m_hasBasePts = false;
+    m_basePts90k = 0;
     if (m_socket) {
         disconnect(m_socket, nullptr, this, nullptr);
         m_socket->abort();

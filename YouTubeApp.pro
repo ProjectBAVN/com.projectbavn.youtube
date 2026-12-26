@@ -6,7 +6,7 @@ TARGET = YouTubeApp
 CONFIG += c++11
 CONFIG -= app_bundle
 
-INCLUDEPATH += $$PWD/include
+INCLUDEPATH += $$PWD/../../include
 
 LIBS += -llaf-core -llaf-window
 
@@ -20,3 +20,8 @@ HEADERS += src/YouTubeBackend.h src/YouTubeMediaInput.h src/YouTubeTls.h src/QrC
 
 RESOURCES += \
     qml.qrc
+
+YT_CID = $$(YT_CLIENT_ID)
+YT_CSEC = $$(YT_CLIENT_SECRET)
+!isEmpty(YT_CID): DEFINES += YT_DEFAULT_CLIENT_ID=\\\"$$YT_CID\\\"
+!isEmpty(YT_CSEC): DEFINES += YT_DEFAULT_CLIENT_SECRET=\\\"$$YT_CSEC\\\"

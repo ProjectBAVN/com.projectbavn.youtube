@@ -930,7 +930,9 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
     m_currentStreamFormat = format;
     m_currentStreamUserAgent = userAgent.isEmpty() ? kWebUserAgent.toLatin1() : userAgent;
     const YouTubeMediaInput::Mode videoMode =
-        (format == HlsTs && !m_useHwThisTrack) ? YouTubeMediaInput::DemuxTsVideo : YouTubeMediaInput::Raw;
+        (format == HlsTs)
+            ? (m_useHwThisTrack ? YouTubeMediaInput::RebaseTs : YouTubeMediaInput::DemuxTsVideo)
+            : YouTubeMediaInput::Raw;
     const bool videoOk = m_videoInput.listen(videoSegments, m_currentStreamUserAgent, videoMode);
     bool audioOk = true;
     if (format == ProgressiveMp4) {
@@ -987,14 +989,19 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
     } else {
         gstArgs << QStringLiteral("tcpclientsrc") << QStringLiteral("host=127.0.0.1") << QStringLiteral("port=%1").arg(m_videoInput.port())
                 << QStringLiteral("!") << QStringLiteral("queue")
-                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576")
-                << QStringLiteral("!") << (format == HlsTs ? QStringLiteral("tsdemux") : QStringLiteral("qtdemux"));
+                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576");
+        if (format == HlsTs) {
+            gstArgs << QStringLiteral("!") << QStringLiteral("video/mpegts,systemstream=true,packetsize=188")
+                    << QStringLiteral("!") << QStringLiteral("aiurdemux");
+        } else {
+            gstArgs << QStringLiteral("!") << QStringLiteral("qtdemux");
+        }
     }
     if (m_useHwThisTrack) {
         gstArgs << QStringLiteral("!") << QStringLiteral("queue")
                 << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576")
                 << QStringLiteral("!") << QStringLiteral("h264parse")
-                << QStringLiteral("!") << QStringLiteral("vpudec")
+                << QStringLiteral("!") << QStringLiteral("vpudec") << QStringLiteral("frame-drop=false")
                 << QStringLiteral("!") << QStringLiteral("imxv4l2sink")
                 << QStringLiteral("overlay-left=0")
                 << QStringLiteral("overlay-top=0")
@@ -1002,7 +1009,9 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
                 << QStringLiteral("overlay-height=480")
                 << QStringLiteral("alpha=255")
                 << QStringLiteral("color-key=66051")
-                << QStringLiteral("sync=true");
+                << QStringLiteral("sync=true")
+                << QStringLiteral("qos=false")
+                << QStringLiteral("max-lateness=-1");
     } else {
         gstArgs << QStringLiteral("!") << QStringLiteral("queue")
                 << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576")
@@ -1315,6 +1324,14 @@ void YouTubeBackend::loadAuthState()
                 m_clientSecret = obj.value(QStringLiteral("clientSecret")).toString().trimmed();
         }
     }
+#ifdef YT_DEFAULT_CLIENT_ID
+    if (m_clientId.isEmpty())
+        m_clientId = QStringLiteral(YT_DEFAULT_CLIENT_ID);
+#endif
+#ifdef YT_DEFAULT_CLIENT_SECRET
+    if (m_clientSecret.isEmpty())
+        m_clientSecret = QStringLiteral(YT_DEFAULT_CLIENT_SECRET);
+#endif
 
     if (!m_refreshToken.isEmpty() && hasOAuthCredentials()) {
         const qint64 nowSec = QDateTime::currentMSecsSinceEpoch() / 1000;
