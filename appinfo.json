@@ -7,7 +7,7 @@
     },
     "main": "YouTubeApp",
     "type": "native",
-    "version": "1.7.9",
+    "version": "1.7.10",
     "defaultWindowType": "fullscreen",
     "title": "YouTube",
     "globalEnv": ["qt", "dbus_session"],

@@ -984,7 +984,7 @@ Window {
                         Text {
                             width: parent.width
                             wrapMode: Text.WordWrap
-                            text: YouTube.authStatus + "\nLos tokens se guardan de forma persistente y se renuevan automáticamente."
+                            text: YouTube.authStatus + "\nTu sesión se mantiene guardada automáticamente."
                             color: root.mutedInk
                             font.family: root.face
                             font.pixelSize: 13
@@ -1058,7 +1058,7 @@ Window {
                                 width: parent.width
                                 text: YouTube.authInProgress
                                           ? "Escanea el QR con tu teléfono"
-                                          : (YouTube.hasOAuthCredentials ? "Inicia sesión para evitar bloqueos" : "Configurar OAuth TV")
+                                          : (YouTube.hasOAuthCredentials ? "Inicia sesión con tu cuenta" : "Inicio de sesión no disponible")
                                 color: root.ink
                                 font.family: root.face
                                 font.pixelSize: 18
@@ -1129,13 +1129,6 @@ Window {
                                     color: cancelQrHit.pressed ? "#2a3e52" : "#1a2634"
                                     Text { anchors.centerIn: parent; text: "Cancelar"; color: root.ink; font.family: root.face; font.pixelSize: 13 }
                                     MouseArea { id: cancelQrHit; anchors.fill: parent; onClicked: YouTube.cancelQrLogin() }
-                                }
-                                Rectangle {
-                                    visible: !YouTube.hasOAuthCredentials && !YouTube.authInProgress
-                                    width: 120; height: 40; radius: 11
-                                    color: reloadCfgHit.pressed ? "#2a3e52" : "#1a2634"
-                                    Text { anchors.centerIn: parent; text: "Recargar"; color: root.ink; font.family: root.face; font.pixelSize: 13 }
-                                    MouseArea { id: reloadCfgHit; anchors.fill: parent; onClicked: YouTube.reloadAuthConfig() }
                                 }
                             }
                         }

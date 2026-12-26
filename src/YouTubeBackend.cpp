@@ -330,13 +330,13 @@ void YouTubeBackend::parseFeed(const QByteArray &jsonData, bool isSearch)
     if (error.error != QJsonParseError::NoError) {
         syslog(LOG_WARNING, "Piped feed: invalid JSON at offset %d: %s",
                error.offset, qPrintable(error.errorString()));
-        setStatus(QStringLiteral("Piped devolvió una respuesta inválida"), false);
+        setStatus(QStringLiteral("No se pudo cargar el contenido"), false);
         return;
     }
     const QJsonValue items = doc.object().value(QStringLiteral("items"));
     if (!doc.isArray() && !(isSearch && items.isArray())) {
         syslog(LOG_WARNING, "Piped feed: unexpected JSON response");
-        setStatus(QStringLiteral("Piped devolvió una respuesta inválida"), false);
+        setStatus(QStringLiteral("No se pudo cargar el contenido"), false);
         return;
     }
     const QJsonArray array = doc.isArray() ? doc.array() : items.toArray();
@@ -1342,7 +1342,7 @@ void YouTubeBackend::loadAuthState()
             m_authStatus = QStringLiteral("Sesión activa");
         }
     } else if (!hasOAuthCredentials()) {
-        m_authStatus = QStringLiteral("Falta clientId/clientSecret OAuth TV en config.json");
+        m_authStatus = QStringLiteral("Inicio de sesión no disponible");
     } else {
         m_authStatus = QStringLiteral("Sin sesión iniciada");
     }
@@ -1376,12 +1376,11 @@ void YouTubeBackend::startQrLogin()
     loadAuthState();
 
     if (!hasOAuthCredentials()) {
-        const QString consoleUrl = QStringLiteral("https://console.cloud.google.com/apis/credentials");
-        m_authVerificationUrl = consoleUrl;
+        m_authVerificationUrl.clear();
         m_authUserCode.clear();
-        m_qrImage = QrCodeGen::encodeToImage(consoleUrl, 6);
+        m_qrImage = QImage();
         ++m_qrSeq;
-        m_authStatus = QStringLiteral("Falta clientId/clientSecret (TV) en /rw_data/homebrew/com.projectbavn.youtube.auth/config.json");
+        m_authStatus = QStringLiteral("Inicio de sesión no disponible en esta versión");
         emit authChanged();
         return;
     }
