@@ -7,7 +7,7 @@
 #include <syslog.h>
 
 namespace {
-constexpr qint64 kBufferBytes = 256 * 1024;
+constexpr qint64 kBufferBytes = 1024 * 1024;
 
 quint64 decodeTs33(const uchar *b)
 {
@@ -51,6 +51,13 @@ YouTubeMediaInput::YouTubeMediaInput(QNetworkAccessManager &network, QObject *pa
                 m_reply->abort();
                 m_reply->deleteLater();
                 m_reply = nullptr;
+            }
+            if (m_nextReply) {
+                disconnect(m_nextReply, nullptr, this, nullptr);
+                m_nextReply->abort();
+                m_nextReply->deleteLater();
+                m_nextReply = nullptr;
+                m_nextSegmentIndex = -1;
             }
             ++m_segmentRetries;
             startNextSegment();
@@ -112,14 +119,45 @@ void YouTubeMediaInput::startNextSegment()
     m_skipBytes = 0;
     m_tsBuf.clear();
 
-    const QUrl &url = m_segments.at(m_segmentIndex);
-    QNetworkRequest request = youtubeHttpsRequest(url);
-    request.setRawHeader("User-Agent", m_userAgent);
-    m_reply = m_network.get(request);
-    m_reply->setReadBufferSize(kBufferBytes);
+    if (m_nextReply && m_nextSegmentIndex == m_segmentIndex) {
+        m_reply = m_nextReply;
+        m_nextReply = nullptr;
+        m_nextSegmentIndex = -1;
+    } else {
+        if (m_nextReply) {
+            disconnect(m_nextReply, nullptr, this, nullptr);
+            m_nextReply->abort();
+            m_nextReply->deleteLater();
+            m_nextReply = nullptr;
+            m_nextSegmentIndex = -1;
+        }
+        const QUrl &url = m_segments.at(m_segmentIndex);
+        QNetworkRequest request = youtubeHttpsRequest(url);
+        request.setRawHeader("User-Agent", m_userAgent);
+        m_reply = m_network.get(request);
+        m_reply->setReadBufferSize(kBufferBytes);
+    }
+
     connect(m_reply, &QNetworkReply::readyRead, this, &YouTubeMediaInput::pump);
     connect(m_reply, &QNetworkReply::finished, this, &YouTubeMediaInput::pump);
     m_idleTimer.start();
+    prefetchNextSegment();
+    if (m_reply->bytesAvailable() > 0 || m_reply->isFinished())
+        pump();
+}
+
+void YouTubeMediaInput::prefetchNextSegment()
+{
+    const int nextIdx = m_segmentIndex + 1;
+    if (!m_socket || m_nextReply || nextIdx >= m_segments.size())
+        return;
+
+    const QUrl &url = m_segments.at(nextIdx);
+    QNetworkRequest request = youtubeHttpsRequest(url);
+    request.setRawHeader("User-Agent", m_userAgent);
+    m_nextReply = m_network.get(request);
+    m_nextReply->setReadBufferSize(kBufferBytes);
+    m_nextSegmentIndex = nextIdx;
 }
 
 void YouTubeMediaInput::pump()
@@ -332,6 +370,13 @@ void YouTubeMediaInput::stop()
         m_reply->deleteLater();
         m_reply = nullptr;
     }
+    if (m_nextReply) {
+        disconnect(m_nextReply, nullptr, this, nullptr);
+        m_nextReply->abort();
+        m_nextReply->deleteLater();
+        m_nextReply = nullptr;
+    }
+    m_nextSegmentIndex = -1;
 }
 
 void YouTubeMediaInput::fail(const QString &reason)

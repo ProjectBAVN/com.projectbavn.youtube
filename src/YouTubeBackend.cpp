@@ -21,8 +21,10 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QVariantMap>
+#include <fcntl.h>
 #include <signal.h>
 #include <syslog.h>
+#include <unistd.h>
 
 namespace {
 
@@ -35,6 +37,37 @@ const QString kVisionOsUserAgent = QStringLiteral("Mozilla/5.0 (Macintosh; Intel
 constexpr int kVideoWidth = 320;
 constexpr int kVideoHeight = 180;
 constexpr int kFrameBytes = kVideoWidth * kVideoHeight * 4;
+
+void clearAndBlankFb1()
+{
+    QFile fb1Blank(QStringLiteral("/sys/class/graphics/fb1/blank"));
+    if (fb1Blank.open(QIODevice::WriteOnly)) {
+        fb1Blank.write("1\n");
+        fb1Blank.close();
+    }
+    const int fd = ::open("/dev/fb1", O_WRONLY);
+    if (fd >= 0) {
+        const QByteArray zeros(65536, '\0');
+        qint64 remaining = 800 * 1440 * 2;
+        while (remaining > 0) {
+            const qint64 chunk = qMin<qint64>(zeros.size(), remaining);
+            const ssize_t written = ::write(fd, zeros.constData(), static_cast<size_t>(chunk));
+            if (written <= 0)
+                break;
+            remaining -= written;
+        }
+        ::close(fd);
+    }
+}
+
+void unblankFb1()
+{
+    QFile fb1Unblank(QStringLiteral("/sys/class/graphics/fb1/blank"));
+    if (fb1Unblank.open(QIODevice::WriteOnly)) {
+        fb1Unblank.write("0\n");
+        fb1Unblank.close();
+    }
+}
 
 void abortAfter(QNetworkReply *reply, int milliseconds)
 {
@@ -155,6 +188,16 @@ YouTubeBackend::YouTubeBackend(QObject *parent)
         QFile logFile(QStringLiteral("/tmp/yt-gst.log"));
         if (logFile.open(QIODevice::WriteOnly | QIODevice::Append))
             logFile.write(out);
+        if (m_useHwThisTrack && !m_playing && out.contains("Setting pipeline to PLAYING")) {
+            unblankFb1();
+            m_playing = true;
+            m_progressTimer.start();
+            emit playbackChanged();
+            setStatus(m_audioOutput
+                          ? QStringLiteral("Reproduciendo · 480p HW")
+                          : QStringLiteral("Video · Sin salida de audio"),
+                      false);
+        }
     });
     connect(&m_gstProcess, &QProcess::readyReadStandardError, this, [this]() {
         const QByteArray err = m_gstProcess.readAllStandardError();
@@ -188,6 +231,8 @@ YouTubeBackend::YouTubeBackend(QObject *parent)
             m_frameSocket = nullptr;
         }
         m_frameServer.close();
+        if (m_hwAvailable)
+            clearAndBlankFb1();
         const bool wasUserStopped = m_userStopped;
         const bool wasPlaying = m_playing;
         m_userStopped = false;
@@ -989,19 +1034,18 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
     } else {
         gstArgs << QStringLiteral("tcpclientsrc") << QStringLiteral("host=127.0.0.1") << QStringLiteral("port=%1").arg(m_videoInput.port())
                 << QStringLiteral("!") << QStringLiteral("queue")
-                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576");
+                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=4194304");
         if (format == HlsTs) {
-            gstArgs << QStringLiteral("!") << QStringLiteral("video/mpegts,systemstream=true,packetsize=188")
-                    << QStringLiteral("!") << QStringLiteral("aiurdemux");
+            gstArgs << QStringLiteral("!") << QStringLiteral("tsdemux");
         } else {
             gstArgs << QStringLiteral("!") << QStringLiteral("qtdemux");
         }
     }
     if (m_useHwThisTrack) {
         gstArgs << QStringLiteral("!") << QStringLiteral("queue")
-                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576")
+                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=4000000000")
                 << QStringLiteral("!") << QStringLiteral("h264parse")
-                << QStringLiteral("!") << QStringLiteral("vpudec") << QStringLiteral("frame-drop=false")
+                << QStringLiteral("!") << QStringLiteral("vpudec")
                 << QStringLiteral("!") << QStringLiteral("imxv4l2sink")
                 << QStringLiteral("overlay-left=0")
                 << QStringLiteral("overlay-top=0")
@@ -1010,8 +1054,8 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
                 << QStringLiteral("alpha=255")
                 << QStringLiteral("color-key=66051")
                 << QStringLiteral("sync=true")
-                << QStringLiteral("qos=false")
-                << QStringLiteral("max-lateness=-1");
+                << QStringLiteral("qos=true")
+                << QStringLiteral("max-lateness=40000000");
     } else {
         gstArgs << QStringLiteral("!") << QStringLiteral("queue")
                 << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-time=0") << QStringLiteral("max-size-bytes=1048576")
@@ -1030,17 +1074,17 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
     if (format == ProgressiveMp4) {
         gstArgs << QStringLiteral("d.audio_0")
                 << QStringLiteral("!") << QStringLiteral("queue")
-                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=3000000000");
+                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=4000000000");
     } else if (format == AdaptiveMp4) {
         gstArgs << QStringLiteral("tcpclientsrc") << QStringLiteral("host=127.0.0.1") << QStringLiteral("port=%1").arg(m_audioInput.port())
                 << QStringLiteral("!") << QStringLiteral("queue")
-                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=3000000000")
+                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=4000000000")
                 << QStringLiteral("!") << QStringLiteral("qtdemux");
     } else {
         gstArgs << QStringLiteral("tcpclientsrc") << QStringLiteral("host=127.0.0.1") << QStringLiteral("port=%1").arg(m_audioInput.port())
                 << QStringLiteral("!") << QStringLiteral("typefind")
                 << QStringLiteral("!") << QStringLiteral("queue")
-                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=3000000000");
+                << QStringLiteral("max-size-buffers=0") << QStringLiteral("max-size-bytes=0") << QStringLiteral("max-size-time=4000000000");
     }
     gstArgs << QStringLiteral("!") << QStringLiteral("aacparse")
             << QStringLiteral("!") << QStringLiteral("avdec_aac")
@@ -1053,13 +1097,8 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
     else
         gstArgs.append(QStringLiteral("async=false"));
     acquireAudioFocus();
-    if (m_useHwThisTrack) {
-        QFile fb1Unblank(QStringLiteral("/sys/class/graphics/fb1/blank"));
-        if (fb1Unblank.open(QIODevice::WriteOnly)) {
-            fb1Unblank.write("0\n");
-            fb1Unblank.close();
-        }
-    }
+    if (m_hwAvailable)
+        clearAndBlankFb1();
     m_gstProcess.start(
         findTool(QStringLiteral("gst-launch-1.0"), QStringLiteral("/usr/bin/gst-launch-1.0")),
         gstArgs);
@@ -1069,15 +1108,6 @@ void YouTubeBackend::startPlayback(const QList<QUrl> &videoSegments, const QList
               .arg(m_audioOutput)
               .arg(m_gstProcess.processId())
               .arg(videoSegments.size()));
-    if (m_useHwThisTrack && m_gstProcess.state() != QProcess::NotRunning) {
-        m_playing = true;
-        m_progressTimer.start();
-        emit playbackChanged();
-        setStatus(m_audioOutput
-                      ? QStringLiteral("Reproduciendo · 480p HW")
-                      : QStringLiteral("Video · Sin salida de audio"),
-                  false);
-    }
 }
 
 void YouTubeBackend::acquireAudioFocus()
@@ -1215,13 +1245,8 @@ void YouTubeBackend::stopPlayback()
         m_frameSocket = nullptr;
     }
     m_frameServer.close();
-    if (m_hwAvailable) {
-        QFile fb1Blank(QStringLiteral("/sys/class/graphics/fb1/blank"));
-        if (fb1Blank.open(QIODevice::WriteOnly)) {
-            fb1Blank.write("1\n");
-            fb1Blank.close();
-        }
-    }
+    if (m_hwAvailable)
+        clearAndBlankFb1();
     m_frameBytes.clear();
     m_videoFrame = QImage();
     emit videoFrameChanged();

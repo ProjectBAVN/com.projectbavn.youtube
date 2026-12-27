@@ -35,6 +35,7 @@ signals:
 private:
     void acceptPlayer();
     void startNextSegment();
+    void prefetchNextSegment();
     void pump();
     void fail(const QString &reason);
 
@@ -44,6 +45,8 @@ private:
     QList<QUrl> m_segments;
     QByteArray m_userAgent;
     QNetworkReply *m_reply = nullptr;
+    QNetworkReply *m_nextReply = nullptr;
+    int m_nextSegmentIndex = -1;
     QTcpSocket *m_socket = nullptr;
     int m_segmentIndex = 0;
     int m_segmentRetries = 0;
