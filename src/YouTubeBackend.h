@@ -117,8 +117,8 @@ private:
     };
     enum StreamFormat { HlsTs, AdaptiveMp4, ProgressiveMp4 };
 
-    void fetchFeed(const QString &url, const QString &busyText, bool isSearch);
-    void parseFeed(const QByteArray &jsonData, bool isSearch);
+    void fetchInnerTubeFeed(const QUrl &url, const QJsonObject &body, const QString &busyText, bool isSearch);
+    void parseInnerTubeFeed(const QByteArray &jsonData, bool isSearch);
     void rebuildItems();
     void enqueueThumbnails();
     void pumpThumbQueue();
